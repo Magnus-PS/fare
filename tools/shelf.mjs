@@ -1,97 +1,41 @@
 #!/usr/bin/env node
-// Log prices from filled-in store sheets, the CSVs from the app's Prices tab (docs/RECEIPTS.md section 11). No API calls.
-//   node tools/shelf.mjs fare-prices-costco.csv [more.csv ...]
-// Prices go to local/observations.json as provenance "manual", then data/prices.json is rebuilt. Re-running is safe:
-// one item, store and date is one price, and the latest file replaces it. index.html applies the same rules; change both together.
+// Log prices from filled-in price sheets (docs/RECEIPTS.md section 11). No API calls.
+//   node tools/shelf.mjs <sheet.csv|sheet.xlsx> [more ...]    log them
+//   node tools/shelf.mjs --check <sheet> [more ...]           show what would be logged, write nothing (review step)
+//   node tools/shelf.mjs prompt                               print the transcription prompt for a photo of a printed sheet
+// Both layouts are read: the comparison sheet (stores across the top) and the single-store sheets. Prices go to
+// local/observations.json as provenance "manual", then data/prices.json is rebuilt. Re-running is safe: one item, store
+// and date is one price, and the latest file replaces it. Reading rules live in lib/sheets.mjs, shared with the app.
 import { readFileSync, writeFileSync, existsSync, mkdirSync } from 'node:fs';
 import { basename } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { packRatio } from './receipt-lib.mjs';
 import { run as derivePrices } from './derive-prices.mjs';
+import { parseCSV, readRows, fileRows } from '../lib/sheets.mjs';
 
+export { parseCSV };
 const ROOT = new URL('..', import.meta.url);
 const round2 = n => Math.round(n * 100) / 100;
 const localToday = () => new Date().toLocaleDateString('en-CA');
-const REQUIRED = ['store', 'item_id', 'price', 'pack', 'on_sale', 'none_here', 'seen_on'];
 
-export function parseCSV(text) {
-  const rows = [];
-  let row = [], cell = '', quoted = false;
-  text = text.replace(/^﻿/, '');
-  for (let i = 0; i < text.length; i++) {
-    const c = text[i];
-    if (quoted) {
-      if (c === '"' && text[i + 1] === '"') { cell += '"'; i++; }
-      else if (c === '"') quoted = false;
-      else cell += c;
-    } else if (c === '"') quoted = true;
-    else if (c === ',') { row.push(cell); cell = ''; }
-    else if (c === '\n' || c === '\r') {
-      if (c === '\r' && text[i + 1] === '\n') i++;
-      row.push(cell); rows.push(row); row = []; cell = '';
-    } else cell += c;
-  }
-  if (cell || row.length) { row.push(cell); rows.push(row); }
-  return rows;
+// Rows into observations. Blank price means no change. Anything that can't be checked is listed in `problems`, never guessed.
+export function observationsFrom(name, rows, catalog, today = localToday()) {
+  const r = readRows(name, rows, { ...catalog, packRatio }, today);
+  return {
+    none: r.none.length, problems: r.problems,
+    observations: r.prices.map(x => ({
+      id: `shelf-${x.id}-${x.sid}-${x.date}${x.on_sale ? '-sale' : ''}`, ingredient_id: x.id, description: x.notes ? `Shelf price: ${x.notes}` : 'Shelf price', store_id: x.sid,
+      price: round2(x.price / x.ratio), pack: catalog.ING[x.id][2], store_pack: x.pack, purchased_on: x.date, logged_on: today,
+      provenance: 'manual', on_sale: x.on_sale, needs_review: false, entered: x.price,
+    })),
+  };
 }
-
-const readFlag = v => {
-  const s = v.trim().toLowerCase();
-  return ['', 'n', 'no', 'false', '0'].includes(s) ? false : ['y', 'yes', 'true', 'x', '1'].includes(s) ? true : null;
+// One CSV sheet's text into observations (kept for the tests and for scripts).
+export const readSheet = (name, text, catalog, today) => {
+  const r = observationsFrom(name, parseCSV(text), catalog, today);
+  r.observations.forEach(o => delete o.entered);
+  return r;
 };
-const readPrice = v => {
-  const s = v.replace(/[$,\s]/g, '');
-  return /^(\d+(\.\d*)?|\.\d+)$/.test(s) && Number(s) > 0 ? Number(s) : null;
-};
-// YYYY-MM-DD or the M/D/YYYY Sheets often exports. Null when it isn't a real date, or is in the future.
-function readDate(v, today) {
-  const s = v.trim();
-  let m = s.match(/^(\d{4})-(\d{1,2})-(\d{1,2})$/), y, mo, d;
-  if (m) [y, mo, d] = [+m[1], +m[2], +m[3]];
-  else {
-    m = s.match(/^(\d{1,2})\/(\d{1,2})\/(\d{4}|\d{2})$/);
-    if (!m) return null;
-    [mo, d, y] = [+m[1], +m[2], +m[3] < 100 ? 2000 + +m[3] : +m[3]];
-  }
-  const t = new Date(Date.UTC(y, mo - 1, d));
-  if (t.getUTCFullYear() !== y || t.getUTCMonth() !== mo - 1 || t.getUTCDate() !== d) return null;
-  const iso = t.toISOString().slice(0, 10);
-  return iso > today ? null : iso;
-}
-
-// One sheet's text into observations. Blank price means no change. Anything that can't be checked is listed in `problems`, never guessed.
-export function readSheet(name, text, catalog, today = localToday()) {
-  const rows = parseCSV(text), head = (rows[0] || []).map(h => h.trim().toLowerCase());
-  const out = { observations: [], none: 0, problems: [] };
-  const missing = REQUIRED.filter(c => !head.includes(c));
-  if (missing.length) { out.problems.push(`${name}: not a Fare price sheet (missing ${missing.join(', ')})`); return out; }
-  rows.slice(1).forEach((cells, i) => {
-    const get = c => (cells[head.indexOf(c)] || '').trim();
-    const bad = msg => { out.problems.push(`${name} row ${i + 2}: ${msg}`); };
-    if (!cells.some(c => c.trim())) return;
-    const sid = get('store'), id = get('item_id'), rawPrice = get('price'), none = readFlag(get('none_here'));
-    const store = catalog.STORES.find(s => s.id === sid), ing = catalog.ING[id];
-    if (!store) return bad(`unknown store "${sid}"`);
-    if (!ing) return bad(`unknown item "${id}"`);
-    if (none === null) return bad(`can't read none_here "${get('none_here')}"; use y or leave it blank`);
-    if (none && rawPrice) return bad(`${ing[0]} has a price and none_here; keep one`);
-    if (store.carries && !store.carries.includes(ing[1])) return rawPrice || none ? bad(`${store.name} doesn't stock ${ing[1]}`) : undefined;
-    if (!none && !rawPrice) return;
-    const date = get('seen_on') ? readDate(get('seen_on'), today) : today;
-    if (!date) return bad(`can't use date "${get('seen_on')}"; use a past date like 2026-11-08`);
-    if (none) { out.none++; return; }
-    const price = readPrice(rawPrice), onSale = readFlag(get('on_sale')), pack = get('pack') || ing[2], ratio = packRatio(pack, ing[2]);
-    if (price == null) return bad(`can't read price "${rawPrice}"`);
-    if (onSale === null) return bad(`can't read on_sale "${get('on_sale')}"; use y or leave it blank`);
-    if (!ratio) return bad(`can't compare pack "${pack}" with ${ing[2]}; use oz or a count`);
-    out.observations.push({
-      id: `shelf-${id}-${sid}-${date}${onSale ? '-sale' : ''}`, ingredient_id: id, description: get('notes') ? `Shelf price: ${get('notes')}` : 'Shelf price', store_id: sid,
-      price: round2(price / ratio), pack: ing[2], store_pack: pack, purchased_on: date, logged_on: today,
-      provenance: 'manual', on_sale: onSale, needs_review: false,
-    });
-  });
-  return out;
-}
 
 // New rows replace an earlier file's row with the same id; everything else in the log is untouched.
 export function merge(existing, incoming) {
@@ -99,18 +43,48 @@ export function merge(existing, incoming) {
   return [...existing.filter(o => !ids.has(o.id)), ...incoming];
 }
 
-function main() {
-  const files = process.argv.slice(2);
-  if (!files.length) { console.log('usage: node tools/shelf.mjs <sheet.csv> [more.csv ...]'); process.exit(1); }
-  const catalog = JSON.parse(readFileSync(new URL('data/catalog.json', ROOT), 'utf8'));
+export function promptText(catalog) {
+  const names = catalog.STORES.map(s => s.name).join(', ');
+  return `Transcribe this photo of a printed Fare price sheet into CSV. Copy what is handwritten; do not infer anything.
+
+Output one CSV in a code block and nothing else. Header row:
+item_id,<Store> price,<Store> pack,<Store> seen_on   (repeat the three columns for each store column on the sheet, left to right)
+Use each store's name exactly as printed in the column header (one of: ${names}).
+
+One row per printed item row, in the printed order:
+- item_id: the small code printed under the item name (like "grdbeef"). Copy it exactly.
+- price: the handwritten price only, as a plain number (6.29). If the price is marked as a sale (an "S", "sale" or a circle), write it as "6.29 S". If the person wrote NONE, a dash or crossed the box out, write "none". Leave it blank if the box is empty.
+- pack: the handwritten pack size (like "32 oz", "2 lb", "24 ct"), blank if none is written.
+- seen_on: the date written in that store's header, as YYYY-MM-DD, on every row where that store has a price or "none". Blank if no date is written.
+- If any handwriting is unclear, write "?" in that cell instead of guessing. Never use the grey "last" prices printed on the sheet; they are old prices, not what was written.
+- Leave out rows where nothing is written for any store, and the "n/a" boxes.
+
+Save the reply as local/sheets/<date>-sheet.csv, then run: node tools/shelf.mjs --check local/sheets/<date>-sheet.csv`;
+}
+
+async function main() {
+  const args = process.argv.slice(2), catalog = JSON.parse(readFileSync(new URL('data/catalog.json', ROOT), 'utf8'));
+  if (args[0] === 'prompt') { console.log(promptText(catalog)); return; }
+  const check = args.includes('--check'), files = args.filter(a => a !== '--check');
+  if (!files.length) { console.log('usage: node tools/shelf.mjs [--check] <sheet.csv|sheet.xlsx> [more ...]  |  node tools/shelf.mjs prompt'); process.exit(1); }
   const added = [], problems = [];
   let none = 0;
   for (const f of files) {
-    let text;
-    try { text = readFileSync(f, 'utf8'); } catch { problems.push(`${f}: can't read this file`); continue; }
-    const r = readSheet(basename(f), text, catalog);
+    let rows;
+    try { rows = await fileRows(basename(f), new Uint8Array(readFileSync(f))); } catch (e) { problems.push(`${f}: ${e.code === 'ENOENT' ? "can't read this file" : e.message}`); continue; }
+    const r = observationsFrom(basename(f), rows, catalog);
     added.push(...r.observations); problems.push(...r.problems); none += r.none;
   }
+  if (check) {
+    // The review step: compare each line with the sheet (or photo) before logging.
+    const name = id => catalog.ING[id][0], store = id => catalog.STORES.find(s => s.id === id).name;
+    console.log(`Would log ${added.length} shelf prices (nothing written):`);
+    for (const o of added) console.log(`  ${name(o.ingredient_id).padEnd(34)} ${store(o.store_id).padEnd(13)} $${o.entered.toFixed(2)} for ${o.store_pack.padEnd(10)} -> $${o.price.toFixed(2)} per ${o.pack.padEnd(8)} ${o.purchased_on}${o.on_sale ? '  on sale' : ''}`);
+    if (none) console.log(`${none} marked none here (those marks stay in the app; upload the sheet there too).`);
+    if (problems.length) console.log(`${problems.length} ${problems.length === 1 ? 'problem' : 'problems'} to fix in the file first:\n  ${problems.join('\n  ')}`);
+    return;
+  }
+  added.forEach(o => delete o.entered);
   if (added.length) {
     const log = new URL('local/observations.json', ROOT);
     mkdirSync(new URL('local/', ROOT), { recursive: true });

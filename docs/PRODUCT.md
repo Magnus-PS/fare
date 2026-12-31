@@ -134,6 +134,12 @@ Each stage finishes before the next starts. Dinner only throughout.
 6. **Use it for about 2 weeks** (Magnus and partner), fixing what gets in the way.
 7. **Share with friends and family:** a short what-and-how video of the build, a way for them to send feedback, then iterate.
 
+**Where we left off (Dec 31, 2026):** on step 4. The comparison sheet (Excel, CSV and printable, with photo transcription through Claude Code) is built on the `full-price-sheet` branch and in review. Next:
+1. Open the downloaded `.xlsx` in real Excel and Google Sheets once; it has only been checked with our own reader so far.
+2. Merge, then take the printed sheet (or the Excel file) to Trader Joe's, Costco and Wild Fork and fill it in.
+3. Log it: upload the `.xlsx` on the Prices tab, or for a photo, transcribe it in Claude Code, review with `node tools/shelf.mjs --check`, then log with `node tools/shelf.mjs` and commit `data/prices.json`.
+4. Update the two Phase 0 price counts below (last counted Nov 3), then decide the quarterly pantry estimate.
+
 ### Phase 0: "Replace my spreadsheet" (now, 1 to 2 weekends)
 - [x] Clickable POC with mock data (`index.html`): profile, plan with why, swap, approve, grocery list, store routing, feedback box
 - [x] Batch cook mode: 3 recipes over 6 nights plus a flex night (cheat, healthy takeout, or a new recipe)
@@ -150,6 +156,7 @@ Each stage finishes before the next starts. Dinner only throughout.
 - [x] Receipt logging as a local tool (`tools/receipt.mjs`): receipt transcribed in Claude chat to Markdown, then checked and logged to `local/`, with derived prices in `data/prices.json`, provenance labels, store-less estimates as fallback and a local admin view. Spec: [RECEIPTS.md](RECEIPTS.md) section 11
 - [x] Log your last 3 to 4 receipts with it (all 4 logged, Nov 2)
 - [x] Log shelf prices without a receipt: a price sheet per store (CSV, filled in with Google Sheets) uploaded on the Prices tab or logged with `tools/shelf.mjs`, or one price at a time in the table
+- **Comparison sheet** (Dec 8): the Prices tab downloads one sheet with every item down the side and our stores across the top, as Excel or CSV, or prints it to fill in at the store. Filled-in `.xlsx` or `.csv` uploads on the Prices tab; a photo of the printed sheet is transcribed in a Claude Code session and reviewed with `node tools/shelf.mjs --check` before logging. Spec and the photo decision: [RECEIPTS.md](RECEIPTS.md) section 11.
 - [ ] One real price for every item in the week's dinner plan (6 of 18 on Nov 3)
 - [ ] Two prices from competing stores for every item (0 of 18 on Nov 3)
 - [ ] Use it yourself for 2 weeks. Keep a list of every time you went back to the spreadsheet.

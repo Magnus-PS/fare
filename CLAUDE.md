@@ -18,6 +18,7 @@ Weekly clean-eating dinner plan, grocery list with "why", real price comparison 
 
 ## Layout
 - `index.html`: the app, served at the site root
+- `lib/`: plain ESM shared by the app (loaded at boot) and the Node tools; `sheets.mjs` reads and writes price sheets (CSV, .xlsx, the comparison sheet). No dependencies.
 - `data/`: `catalog.json` (stores, rules, ingredients, unit conversions, recipes), `config.json` (styles, goals, portions, restrictions), `prices.json` (derived real prices), `estimates.json` (store-less fallback prices, each with a source)
 - `tools/`, `tests/`: receipt logging (Markdown route), shelf price import (`tools/shelf.mjs`) and their tests
 - `local/` (gitignored): receipts, recipes (`local/recipes/<id>.md`, one per recipe; `_template.md` shows the format), observation log, aliases, `admin.html`
@@ -29,8 +30,8 @@ Weekly clean-eating dinner plan, grocery list with "why", real price comparison 
 ## Run and check
 - `python3 -m http.server 8000`, then open http://localhost:8000/. `file://` won't work because of fetch.
 - Validate the data with `python3 -m json.tool data/catalog.json > /dev/null` (repeat for each file).
-- `node --test` runs the price tool tests. Filled-in price sheets: `node tools/shelf.mjs <sheet.csv> ...`. Receipts: `node tools/receipt.mjs prompt | check <file> | add <file> [--yes]`; see `docs/RECEIPTS.md` section 11.
-- Smoke test: profile → plan → swap → approve → Prices (download a sheet, upload it filled in, log a price in a cell) → grocery list → CSV download → feedback. The stop-value slider appears once half the list has prices from two stores. The console should stay clean.
+- `node --test` runs the price tool tests. Filled-in price sheets (.csv or .xlsx): `node tools/shelf.mjs [--check] <sheet> ...`; for a photo of a printed sheet, `node tools/shelf.mjs prompt` (docs/RECEIPTS.md, "Photo of a price sheet"). Receipts: `node tools/receipt.mjs prompt | check <file> | add <file> [--yes]`; see `docs/RECEIPTS.md` section 11.
+- Smoke test: profile → plan → swap → approve → Prices (download the Excel sheet, upload it filled in, print the sheet, log a price in a cell) → grocery list → CSV download → feedback. The stop-value slider appears once half the list has prices from two stores. The console should stay clean.
 - Check UI changes in a desktop browser. Phones aren't supported in the POC, so don't spend effort on phone-only work.
 
 ## Deploy
